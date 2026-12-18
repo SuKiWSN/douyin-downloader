@@ -25,6 +25,7 @@ import uuid
 import webbrowser
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from PIL import Image
@@ -652,6 +653,13 @@ class Handler(BaseHTTPRequestHandler):
         reveal_path(folder)
 
 
+def is_wsl() -> bool:
+    try:
+        return "microsoft" in Path("/proc/version").read_text().lower()
+    except OSError:
+        return False
+
+
 def reveal_path(path, select: bool = False) -> None:
     """在系统文件管理器里打开目录, select=True 时定位到这个文件。"""
     path = str(path)
@@ -659,6 +667,12 @@ def reveal_path(path, select: bool = False) -> None:
         cmd = ["open", "-R", path] if select else ["open", path]
     elif os.name == "nt":
         cmd = ["explorer", f"/select,{path}"] if select else ["explorer", path]
+    elif is_wsl():  # WSL: 用 Windows 资源管理器打开 (路径转成 \\wsl$\... 形式)
+        try:
+            win = subprocess.run(["wslpath", "-w", path], capture_output=True, text=True, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return
+        cmd = ["explorer.exe", f"/select,{win}"] if select else ["explorer.exe", win]
     else:  # Linux: 大多数文件管理器不支持定位文件, 打开所在目录
         cmd = ["xdg-open", os.path.dirname(path) if select else path]
     try:
