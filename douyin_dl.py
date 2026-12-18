@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import shutil
 import sys
@@ -222,6 +223,8 @@ class UserPage:
     has_more: bool
     # [{"id", "type", "title", "desc", "cover_urls", "digg", "is_images", "duration"}]
     posts: list[dict] = field(default_factory=list)
+    favoriting_count: int = 0          # TA 喜欢了多少个作品
+    show_favorite_list: bool = False   # 喜欢列表是否公开 (收藏没有对应字段, 要请求一次才知道)
 
 
 IMAGE_POST_TYPES = {2, 68, 150}   # 图文 / 图集
@@ -323,6 +326,8 @@ def make_user(info: dict, referer: str, has_more: bool) -> UserPage:
         total_favorited=int(info.get("total_favorited") or 0),
         referer=referer,
         has_more=has_more,
+        favoriting_count=info.get("favoriting_count") or 0,
+        show_favorite_list=bool(info.get("show_favorite_list")),
     )
 
 
@@ -344,6 +349,7 @@ def post_summary(a: dict, duration_unit: int) -> dict:
         "is_images": atype in IMAGE_POST_TYPES or bool(images),
         "duration": round((video.get("duration") or 0) / duration_unit),
         "is_top": bool(a.get("is_top")),
+        "author": (a.get("author") or {}).get("nickname") or "",   # 喜欢/收藏里的作品作者不是主页主人
         # 电脑版列表自带图片/视频地址, 点开时可以直接用, 不用再打开分享页
         # (分享页列表里没有, 打开时会发现不完整, 自动换成打开分享页)
         "aweme": a,
@@ -454,7 +460,28 @@ LOGIN_COOKIES = ("sessionid", "sessionid_ss", "sid_tt")
 PC_POST_API = "/aweme/v1/web/aweme/post/"
 PC_PROFILE_API = "/aweme/v1/web/user/profile/other/"
 PC_DETAIL_API = "/aweme/v1/web/aweme/detail/"
+PC_LIKE_API = "/aweme/v1/web/aweme/favorite/"          # GET, 按 max_cursor 翻页
+PC_COLLECT_API = "/aweme/v1/web/aweme/listcollection/"  # POST, 按 cursor 翻页
+PC_API_PARAMS = "device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1"
+COLLECT_PRIVATE = 3002279                                 # 「该用户已将收藏列表设为私密」
 PC_REFERER = "https://www.douyin.com/"
+
+# 在页面里发请求: 抖音页面自带的签名脚本会接管 XMLHttpRequest 给它加签名 (a_bogus),
+# 和页面自己发的请求一样, 我们不用自己算签名
+_XHR_JS = """async ([method, url, body]) => await new Promise((resolve) => {
+  const x = new XMLHttpRequest();
+  x.open(method, url, true);
+  x.withCredentials = true;
+  if (body) x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+  x.timeout = 20000;
+  x.onload = () => resolve({status: x.status, text: x.responseText});
+  x.onerror = x.ontimeout = () => resolve({status: 0, text: ""});
+  x.send(body);
+})"""
+
+
+class PrivateList(RuntimeError):
+    """对方没公开这个列表。"""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -631,14 +658,17 @@ def fetch_profiles(ctx, sec_uids: list[str], pc: bool, timeout: int = 25, batch:
 
 
 class PcFeed:
-    """在电脑版用户主页上往下滚动, 收集页面自己请求回来的作品列表。"""
+    """电脑版用户主页。作品: 往下滚动, 收集页面自己请求回来的作品列表;
+    喜欢 / 收藏: 在这个页面里直接请求对应接口翻页 (网页版主页上不显示别人的收藏, 但接口能用)。"""
 
     def __init__(self, ctx, sec_uid: str):
+        self.sec_uid = sec_uid
         self.page = ctx.new_page()
         self.responses: list[dict] = []
         self.consumed = 0
         self.has_more = True
         self.profile: dict | None = None
+        self.lists = {tab: {"cursor": 0, "has_more": True} for tab in ("like", "collect")}
         self.page.on("response", self._on_response)
         try:
             self.page.goto(f"https://www.douyin.com/user/{sec_uid}", wait_until="commit", timeout=60000)
@@ -651,6 +681,10 @@ class PcFeed:
 
     def _on_response(self, resp):
         if PC_POST_API in resp.url:
+            # 页面偶尔也会请求别人 (比如登录账号自己) 的列表, 只要这个主页的
+            q = urllib.parse.parse_qs(urlparse(resp.url).query)
+            if q.get("sec_user_id", [self.sec_uid])[0] != self.sec_uid:
+                return
             try:
                 self.responses.append(resp.json())
             except Exception:
@@ -705,6 +739,42 @@ class PcFeed:
                 self._scroll()
             self.page.wait_for_timeout(500)
         return self._take()
+
+    def _call(self, method: str, path: str, query: str, body: str | None = None) -> dict:
+        url = f"{path}?sec_user_id={self.sec_uid}&{query + '&' if query else ''}{PC_API_PARAMS}"
+        try:
+            r = self.page.evaluate(_XHR_JS, [method, url, body])
+        except Exception as e:  # noqa: BLE001  页面被关了 / 跳走了
+            raise RuntimeError(f"请求抖音失败 ({str(e).splitlines()[0]})") from None
+        try:
+            return json.loads(r["text"])
+        except ValueError:
+            raise RuntimeError(f"抖音没有返回数据 (HTTP {r['status']}), 可能触发了验证, 过一会再试") from None
+
+    def list_page(self, tab: str) -> list[dict]:
+        """「喜欢」或「收藏」的下一页作品。对方没公开时抛 PrivateList。"""
+        st = self.lists[tab]
+        for _ in range(3):                      # 一页里全是失效作品时会是空页, 接着翻
+            if not st["has_more"]:
+                return []
+            if tab == "like":
+                d = self._call("GET", PC_LIKE_API, f"max_cursor={st['cursor']}&min_cursor=0&count=18")
+                cursor = d.get("max_cursor")
+            else:
+                d = self._call("POST", PC_COLLECT_API, "", f"count=20&cursor={st['cursor']}")
+                cursor = d.get("cursor")
+            code = d.get("status_code")
+            if code == COLLECT_PRIVATE:
+                st["has_more"] = False
+                raise PrivateList("TA 没有公开收藏列表")
+            if code:
+                raise RuntimeError(f"抖音返回错误 {code} {d.get('status_msg') or ''}".strip())
+            items = d.get("aweme_list") or []
+            st["has_more"] = bool(d.get("has_more")) and cursor not in (None, st["cursor"])
+            st["cursor"] = cursor
+            if items:
+                return items
+        return []
 
     def close(self):
         try:

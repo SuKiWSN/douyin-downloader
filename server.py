@@ -42,7 +42,9 @@ THUMB_WIDTH = 480
 PC_REFERER = dl.PC_REFERER
 
 POSTS: dict[str, dict] = {}   # token -> {"post": Post, "cache": {i: bytes}, "thumbs": {i: bytes}}
-USERS: dict[str, dict] = {}   # token -> {"user": UserPage, "covers": {}, "posts": {aweme_id: post_token}, "ids": set, "source": "share"|"pc"}
+# token -> {"user": UserPage, "covers": {}, "posts": {aweme_id: post_token}, "source": "share"|"pc",
+#           "lists": {标签: new_list(...)}, "tab_state": {标签: "open"|"private"|"login"|"locked"}}
+USERS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
 # 收藏的用户: 本地只存 sec_uid (用户唯一标识), 昵称和头像每次打开页面重新读
@@ -185,18 +187,36 @@ def job_feed_start(w: BrowserWorker, token: str, sec_uid: str):
     feed = dl.PcFeed(w.ensure_pc(), sec_uid)
     try:
         items = feed.first()
+        user = feed.user_page()
     except Exception:
         feed.close()
         raise
+    # 收藏没有「是否公开」的字段, 先请求第一页: 公开就顺便留着, 点「收藏」时直接显示
+    try:
+        collect = ("open", feed.list_page("collect"))
+    except dl.PrivateList:
+        collect = ("private", [])
+    except Exception:  # noqa: BLE001  这次没读到: 标签照样显示, 点开时再试
+        collect = ("open", None)
     w.feeds[token] = feed
-    return items, feed.has_more, feed.user_page()
+    return items, feed.has_more, user, collect, feed.lists["collect"]["has_more"]
 
 
-def job_feed_more(w: BrowserWorker, token: str):
+def _feed(w: BrowserWorker, token: str) -> dl.PcFeed:
     feed = w.feeds.get(token)
     if feed is None:
         raise KeyError("这个主页的加载已过期, 请重新粘贴链接")
+    return feed
+
+
+def job_feed_more(w: BrowserWorker, token: str):
+    feed = _feed(w, token)
     return feed.more(), feed.has_more
+
+
+def job_list_page(w: BrowserWorker, token: str, tab: str):
+    feed = _feed(w, token)
+    return feed.list_page(tab), feed.lists[tab]["has_more"]
 
 
 WORKER: BrowserWorker | None = None
@@ -244,6 +264,35 @@ def user_entry(token: str) -> dict:
     return entry
 
 
+# 用户主页的标签页, 顺序和抖音一样
+TABS = {"post": "作品", "like": "喜欢", "collect": "收藏"}
+
+
+def new_list(posts: list[dict] | None = None, has_more: bool = True) -> dict:
+    """一个标签页的作品列表。posts=None 表示还没加载过 (点到这个标签时再加载)。"""
+    return {"posts": list(posts or []), "ids": {p["id"] for p in posts or []},
+            "has_more": has_more, "loaded": posts is not None}
+
+
+def tab_list(entry: dict, tab: str) -> dict:
+    lst = entry["lists"].get(tab)
+    if lst is None:
+        raise KeyError("这个标签页没有内容")
+    return lst
+
+
+def tab_hint(entry: dict, tab: str) -> str:
+    """标签页打不开时给的说明。"""
+    state = entry["tab_state"][tab]
+    if state == "private":
+        return f"TA 没有公开{TABS[tab]}列表"
+    if state == "login":
+        return "登录后才能看 TA 的喜欢和收藏"
+    if state == "locked":
+        return "登录模式加载失败, 看不了喜欢和收藏, 重新抓取试试"
+    return ""
+
+
 def image_bytes(token: str, index: int) -> bytes:
     entry = post_entry(token, index)
     post = entry["post"]
@@ -279,15 +328,16 @@ def thumb_bytes(token: str, index: int) -> bytes:
     return data
 
 
-def cover_bytes(token: str, index: int) -> bytes:
+def cover_bytes(token: str, index: int, tab: str = "post") -> bytes:
     entry = user_entry(token)
     user = entry["user"]
     if index == -1:                     # 头像
         key, urls = "avatar", user.avatar_urls
     else:
-        if not 0 <= index < len(user.posts):
+        posts = tab_list(entry, tab)["posts"]
+        if not 0 <= index < len(posts):
             raise KeyError("作品序号不对")
-        key, urls = index, user.posts[index]["cover_urls"]
+        key, urls = f"{tab}:{index}", posts[index]["cover_urls"]
     data = entry["covers"].get(key)
     if data is None:
         data = dl.fetch_bytes(urls, user.referer)
@@ -337,11 +387,25 @@ def register_post(post: dl.Post) -> str:
     return token
 
 
-POST_FIELDS = ("id", "type", "title", "digg", "is_images", "duration", "is_top")
+POST_FIELDS = ("id", "type", "title", "digg", "is_images", "duration", "is_top", "author")
+
+
+def slim(posts: list[dict]) -> list[dict]:
+    return [{k: p[k] for k in POST_FIELDS} for p in posts]
 
 
 def user_json(token: str, entry: dict) -> dict:
     user = entry["user"]
+    counts = {"post": user.aweme_count, "like": user.favoriting_count, "collect": None}
+    tabs = []
+    for key, label in TABS.items():
+        lst = entry["lists"].get(key)
+        tabs.append({
+            "key": key, "label": label, "count": counts[key],
+            "state": entry["tab_state"][key], "hint": tab_hint(entry, key),
+            "loaded": bool(lst and lst["loaded"]), "has_more": bool(lst and lst["has_more"]),
+            "posts": slim(lst["posts"]) if lst else [],
+        })
     return {
         "type": "user",
         "token": token,
@@ -355,20 +419,21 @@ def user_json(token: str, entry: dict) -> dict:
         "follower_count": user.follower_count,
         "following_count": user.following_count,
         "total_favorited": user.total_favorited,
-        "has_more": user.has_more,
-        "posts": [{k: p[k] for k in POST_FIELDS} for p in user.posts],
+        "tabs": tabs,
     }
 
 
-def add_pc_posts(entry: dict, items: list[dict]) -> list[dict]:
-    """把电脑版列表的作品加进主页 (按 ID 去重), 返回新增的那些。"""
+def add_pc_posts(entry: dict, items: list[dict], tab: str = "post") -> list[dict]:
+    """把电脑版列表的作品加进某个标签页 (按 ID 去重), 返回新增的那些。"""
+    lst = tab_list(entry, tab)
+    lst["loaded"] = True
     added = []
     for a in items:
         s = dl.post_summary(a, duration_unit=1000)     # 电脑版时长单位是毫秒
-        if s["id"] in entry["ids"]:
+        if s["id"] in lst["ids"]:
             continue
-        entry["ids"].add(s["id"])
-        entry["user"].posts.append(s)
+        lst["ids"].add(s["id"])
+        lst["posts"].append(s)
         added.append(s)
     return added
 
@@ -411,7 +476,7 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/thumb":
                 self._image(thumb_bytes(q["t"][0], int(q["i"][0])))
             elif u.path == "/api/cover":
-                self._image(cover_bytes(q["u"][0], int(q["i"][0])))
+                self._image(cover_bytes(q["u"][0], int(q["i"][0]), q.get("tab", ["post"])[0]))
             elif u.path == "/api/video":
                 self.stream_video(q["t"][0], int(q["i"][0]))
             elif u.path == "/api/favorites":
@@ -434,9 +499,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/parse":
                 self._json(200, self.parse(body.get("text", ""), body.get("dir", "")))
             elif u.path == "/api/open":
-                self._json(200, self.open(body["user"], int(body["index"]), body.get("dir", "")))
+                self._json(200, self.open(body["user"], int(body["index"]), body.get("dir", ""),
+                                          body.get("tab", "post")))
             elif u.path == "/api/more":
-                self._json(200, self.more(body["user"]))
+                self._json(200, self.more(body["user"], body.get("tab", "post")))
             elif u.path == "/api/save":
                 self._json(200, self.save(body["token"], int(body["index"]), body.get("dir", "")))
             elif u.path == "/api/saved":
@@ -533,8 +599,11 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(result, dl.UserPage):
             return post_json(register_post(result), result, custom)
         token = uuid.uuid4().hex
+        # 分享页只给作品列表; 喜欢和收藏要登录后用电脑版看
+        locked = "locked" if pc_err else "login"
         entry = {"user": result, "covers": {}, "posts": {}, "source": "share",
-                 "ids": {p["id"] for p in result.posts}}
+                 "lists": {"post": new_list(result.posts, result.has_more)},
+                 "tab_state": {"post": "open", "like": locked, "collect": locked}}
         if pc_err:
             entry["note"] = f"登录模式加载失败, 先显示未登录能看到的作品 ({pc_err})"
         with LOCK:
@@ -547,29 +616,49 @@ class Handler(BaseHTTPRequestHandler):
             post = WORKER.submit(job_pc_post, ident)
             return post_json(register_post(post), post, custom)
         token = uuid.uuid4().hex
-        items, has_more, user = WORKER.submit(job_feed_start, token, ident)
+        items, has_more, user, (collect_state, collect_items), collect_more = \
+            WORKER.submit(job_feed_start, token, ident)
         if user is None:
             raise RuntimeError("电脑版主页没返回用户资料")
-        entry = {"user": user, "covers": {}, "posts": {}, "source": "pc", "ids": set()}
+        entry = {"user": user, "covers": {}, "posts": {}, "source": "pc",
+                 "lists": {"post": new_list([], has_more), "like": new_list(), "collect": new_list()},
+                 "tab_state": {"post": "open",
+                               "like": "open" if user.show_favorite_list else "private",
+                               "collect": collect_state}}
         add_pc_posts(entry, items)
-        user.has_more = has_more
+        if collect_items is not None:
+            entry["lists"]["collect"]["has_more"] = collect_more
+            add_pc_posts(entry, collect_items, "collect")
         with LOCK:
             USERS[token] = entry
         return user_json(token, entry)
 
-    def more(self, user_token: str) -> dict:
+    def more(self, user_token: str, tab: str = "post") -> dict:
+        """某个标签页加载下一页 (喜欢/收藏第一次点开时也走这里)。"""
         entry = user_entry(user_token)
+        if tab not in TABS:
+            raise ValueError("没有这个标签页")
+        if entry["tab_state"][tab] != "open":
+            raise ValueError(tab_hint(entry, tab))
         if entry["source"] != "pc":
             raise ValueError("未登录不能加载更多")
-        start = len(entry["user"].posts)
-        items, has_more = WORKER.submit(job_feed_more, user_token)
-        added = add_pc_posts(entry, items)
-        entry["user"].has_more = has_more
-        return {"start": start, "posts": [{k: p[k] for k in POST_FIELDS} for p in added], "has_more": has_more}
+        lst = tab_list(entry, tab)
+        start = len(lst["posts"])
+        if tab == "post":
+            items, has_more = WORKER.submit(job_feed_more, user_token)
+        else:
+            try:
+                items, has_more = WORKER.submit(job_list_page, user_token, tab)
+            except dl.PrivateList:
+                entry["tab_state"][tab] = "private"
+                raise ValueError(tab_hint(entry, tab)) from None
+        added = add_pc_posts(entry, items, tab)
+        lst["has_more"] = has_more
+        return {"tab": tab, "start": start, "posts": slim(added), "has_more": has_more}
 
-    def open(self, user_token: str, index: int, custom: str = "") -> dict:
+    def open(self, user_token: str, index: int, custom: str = "", tab: str = "post") -> dict:
         entry = user_entry(user_token)
-        posts = entry["user"].posts
+        posts = tab_list(entry, tab)["posts"]
         if not 0 <= index < len(posts):
             raise KeyError("作品序号不对")
         p = posts[index]
@@ -584,9 +673,11 @@ class Handler(BaseHTTPRequestHandler):
                 post = WORKER.submit(job_pc_post, p["id"])
             if post is None:
                 post = WORKER.submit(job_open_post, p["id"], p["type"])
-            # 电脑版作品列表里的作者只有昵称没有抖音号, 用主页资料里的
-            u = entry["user"]
-            post.author = dl.author_dir({"nickname": u.nickname, "unique_id": u.unique_id}) or post.author
+            # 电脑版作品列表里的作者只有昵称没有抖音号, 用主页资料里的。
+            # 喜欢/收藏里的作品是别人发的, 保持作品自己的作者
+            if tab == "post":
+                u = entry["user"]
+                post.author = dl.author_dir({"nickname": u.nickname, "unique_id": u.unique_id}) or post.author
             token = register_post(post)
             entry["posts"][p["id"]] = token
         with LOCK:
