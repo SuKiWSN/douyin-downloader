@@ -104,6 +104,15 @@
   .favs { margin: 14px 2px 0; display: none; }
   .favs.show { display: block; }
   .favs .hd { font-size: 13px; color: var(--muted); margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+  .favs.closed .hd { margin-bottom: 0; }
+  .favs.closed .favlist { display: none; }
+  .favtoggle {
+    background: none; border: 0; border-radius: 6px; height: auto; padding: 2px 4px 2px 0;
+    font: inherit; font-weight: 500; color: inherit; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .favtoggle:hover { color: var(--text); }
+  .favtoggle .chev { width: 14px; height: 14px; transition: transform .15s; }
+  .favs.closed .favtoggle .chev { transform: rotate(-90deg); }
   .favlist { display: flex; gap: 10px; overflow-x: auto; padding: 6px 6px 4px 0; scrollbar-width: thin; }
   .fav {
     position: relative; flex: none; display: flex; align-items: center; gap: 8px; cursor: pointer;
@@ -277,7 +286,14 @@
     <span class="now" id="dirNow"></span>
   </div>
   <div class="favs" id="favs">
-    <div class="hd"><span>收藏的用户</span><span id="favNote"></span></div>
+    <div class="hd">
+      <button class="favtoggle" id="favToggle" aria-controls="favList" aria-expanded="true">
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        <span>收藏的用户<span id="favCount"></span></span>
+      </button>
+      <span id="favNote"></span>
+    </div>
     <div class="favlist" id="favList"></div>
   </div>
   <div class="status" id="status"></div>
@@ -350,13 +366,23 @@ function setStatus(msg, kind) {
 let favIds = [];
 let favInfo = {};          // sec_uid -> {nickname, unique_id, avatar} 或 {failed: true}
 let favState = "";         // "" / "loading" / 出错信息
+let favProfilesLoaded = false;
+// 列表收起/展开, 记在这台设备的浏览器里. 收起时先不读头像昵称 (要等十来秒), 展开时再读
+const FAVS_OPEN_KEY = "douyin.favsOpen";
+let favsOpen = localStorage.getItem(FAVS_OPEN_KEY) !== "0";
 
 async function loadFavorites() {
   try {
     favIds = (await fetch("/api/favorites").then((r) => r.json())).ids || [];
   } catch { favIds = []; }
   favInfo = {};
-  if (!favIds.length) return renderFavs();
+  favProfilesLoaded = false;
+  renderFavs();
+  if (favIds.length && favsOpen) loadFavProfiles();
+}
+
+async function loadFavProfiles() {
+  if (favProfilesLoaded || favState === "loading") return;
   favState = "loading";
   renderFavs();
   try {
@@ -364,19 +390,32 @@ async function loadFavorites() {
     const t = Date.now();
     favIds.forEach((sec) => {
       const u = r.users[sec];
-      if (!favInfo[sec]) favInfo[sec] = u ? { ...u, avatar: `/api/favavatar?s=${encodeURIComponent(sec)}&t=${t}` } : { failed: true };
+      if (!favInfo[sec] || favInfo[sec].failed)
+        favInfo[sec] = u ? { ...u, avatar: `/api/favavatar?s=${encodeURIComponent(sec)}&t=${t}` } : { failed: true };
     });
     favState = "";
+    favProfilesLoaded = true;
   } catch (e) {
     favIds.forEach((sec) => { favInfo[sec] = favInfo[sec] || { failed: true }; });
-    favState = "读取失败：" + e.message;
+    favState = "读取失败：" + e.message;   // 没标记成已读取: 收起再展开会重试
   }
   renderFavs();
 }
 
+$("favToggle").onclick = () => {
+  favsOpen = !favsOpen;
+  localStorage.setItem(FAVS_OPEN_KEY, favsOpen ? "1" : "0");
+  renderFavs();
+  if (favsOpen) loadFavProfiles();
+};
+
 function renderFavs() {
   $("favs").classList.toggle("show", favIds.length > 0);
-  $("favNote").textContent = favState === "loading" ? "· 正在读取头像和昵称…" : favState ? "· " + favState : "";
+  $("favs").classList.toggle("closed", !favsOpen);
+  $("favToggle").setAttribute("aria-expanded", favsOpen);
+  $("favToggle").title = favsOpen ? "点击收起" : "点击展开";
+  $("favCount").textContent = favIds.length ? ` ${favIds.length}` : "";
+  $("favNote").textContent = !favsOpen ? "" : favState === "loading" ? "· 正在读取头像和昵称…" : favState ? "· " + favState : "";
   const list = $("favList");
   list.innerHTML = "";
   favIds.forEach((sec) => {
