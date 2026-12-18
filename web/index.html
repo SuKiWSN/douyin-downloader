@@ -33,9 +33,9 @@
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
   }
   .wrap { max-width: 1100px; margin: 0 auto; padding: 36px 24px 80px; }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  h1 { font-size: 22px; font-weight: 650; margin: 0 0 4px; letter-spacing: .2px; }
-  .login { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; font-weight: 650; margin: 0 0 4px; letter-spacing: .2px; white-space: nowrap; }
+  .login { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .login .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 6px; }
   .login.on .dot { background: var(--ok); }
   .login.wait .dot { background: #e0a400; }
@@ -124,7 +124,8 @@
   .fav:hover .x { display: block; }
   .fav .x:hover { background: var(--accent); }
   .uid { color: var(--muted); font-size: 13px; margin-top: 2px; }
-  .stats { display: flex; gap: 18px; margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .stats { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .stats span { white-space: nowrap; }
   .stats b { color: var(--text); font-weight: 650; margin-right: 4px; }
   .sig { color: var(--muted); font-size: 13px; white-space: pre-line; margin-top: 8px; max-width: 640px; }
   .tabbar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); margin: 22px 0 16px; }
@@ -243,6 +244,10 @@
   .lb .loadtip { position: absolute; color: #bbb; font-size: 14px; display: none; align-items: center; gap: 8px; }
   .lb.loading .loadtip { display: flex; }
   @media (max-width: 640px) {
+    .wrap { padding: 22px 14px 60px; }
+    /* 收藏的用户: 手机上横着滑会多出一条滚动条, 改成两列往下排, 名字太长显示省略号 */
+    .favlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); overflow: visible; }
+    .fav { max-width: none; min-width: 0; }
     .lb img, .lb video { max-width: 100vw; max-height: calc(100vh - 140px); border-radius: 0; }
     .lb .prev { left: 6px; } .lb .next { right: 6px; }
     .profile { gap: 14px; } .avatar { width: 72px; height: 72px; }
