@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>抖音图片抓取</title>
+<style>
+  :root {
+    --bg: #f6f6f4;
+    --panel: #ffffff;
+    --text: #1d1d1f;
+    --muted: #6e6e73;
+    --line: #e3e3df;
+    --accent: #fe2c55;
+    --accent-ink: #ffffff;
+    --ok: #1f9d55;
+    --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.06);
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416;
+      --panel: #1e1e21;
+      --text: #f2f2f4;
+      --muted: #9a9aa2;
+      --line: #2e2e33;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 36px 24px 80px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 22px; font-weight: 650; margin: 0 0 4px; letter-spacing: .2px; }
+  .login { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+  .login .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 6px; }
+  .login.on .dot { background: var(--ok); }
+  .login.wait .dot { background: #e0a400; }
+  .login button { height: 32px; padding: 0 12px; font-size: 13px; }
+  .more { display: none; justify-content: center; margin: 22px 0 0; }
+  .more.show { display: flex; }
+  .more .ghost { display: inline-flex; align-items: center; gap: 8px; }
+  .link { background: none; border: 0; padding: 0; height: auto; color: var(--accent); font-weight: 500; cursor: pointer; font-size: inherit; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 14px; }
+
+  .input {
+    display: flex; gap: 10px; align-items: stretch;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 10px; box-shadow: var(--shadow);
+  }
+  .input textarea {
+    flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: var(--text);
+    font: inherit; padding: 6px 8px; min-height: 48px;
+  }
+  .input textarea::placeholder { color: var(--muted); }
+  button {
+    font: inherit; border: 0; border-radius: 10px; cursor: pointer;
+    padding: 0 18px; height: 40px; font-weight: 600;
+  }
+  .primary { background: var(--accent); color: var(--accent-ink); align-self: center; }
+  .primary:disabled { opacity: .55; cursor: default; }
+  .ghost { background: transparent; color: var(--text); border: 1px solid var(--line); height: 34px; padding: 0 14px; font-weight: 500; }
+  .ghost:hover { border-color: var(--muted); }
+
+  .dirrow {
+    display: flex; align-items: center; gap: 8px; margin: 10px 2px 0; font-size: 14px; color: var(--muted);
+    flex-wrap: wrap;
+  }
+  .dirrow .box {
+    display: flex; align-items: center; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 0 10px; height: 34px; min-width: 260px; flex: 0 1 380px;
+  }
+  .dirrow .box:focus-within { border-color: var(--accent); }
+  .dirrow code { color: var(--muted); font-size: 13px; }
+  .dirrow input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text);
+    font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 0 0 1px;
+  }
+  .dirrow input::placeholder { color: var(--muted); opacity: .7; font-family: inherit; }
+  .dirrow .now { font-size: 13px; }
+  .dirrow .now code { color: var(--text); }
+  .status { margin: 14px 2px 0; color: var(--muted); font-size: 14px; min-height: 21px; display: flex; align-items: center; gap: 8px; }
+  .status.err { color: var(--accent); }
+  .spin { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: r .8s linear infinite; display: inline-block; flex: none; }
+  @keyframes r { to { transform: rotate(360deg); } }
+
+  .view { display: none; }
+  .view.show { display: block; }
+
+  /* ---------- 用户主页 ---------- */
+  .profile { display: flex; gap: 22px; align-items: center; margin: 30px 0 8px; }
+  .avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background: var(--line); flex: none; border: 1px solid var(--line); }
+  .profile h2 { font-size: 22px; margin: 0; font-weight: 650; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .favbtn { height: 30px; padding: 0 12px; font-size: 13px; font-weight: 600; border-radius: 99px;
+    background: var(--accent); color: #fff; }
+  .favbtn.on { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .favbtn.on:hover { color: var(--text); border-color: var(--muted); }
+  .favbtn:disabled { opacity: .6; cursor: default; }
+
+  /* ---------- 收藏的用户 ---------- */
+  .favs { margin: 14px 2px 0; display: none; }
+  .favs.show { display: block; }
+  .favs .hd { font-size: 13px; color: var(--muted); margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+  .favlist { display: flex; gap: 10px; overflow-x: auto; padding: 6px 6px 4px 0; scrollbar-width: thin; }
+  .fav {
+    position: relative; flex: none; display: flex; align-items: center; gap: 8px; cursor: pointer;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 4px 14px 4px 4px;
+    max-width: 220px; transition: border-color .15s;
+  }
+  .fav:hover { border-color: var(--accent); }
+  .fav.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .fav img, .fav .ph { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; background: var(--line); flex: none; }
+  .fav .nm { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fav .id { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fav .tx { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+  .fav.loading .nm, .fav.failed .nm { color: var(--muted); font-weight: 400; }
+  .fav .x {
+    position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%;
+    background: #555; color: #fff; font-size: 11px; line-height: 18px; display: none; font-weight: 600;
+  }
+  .fav:hover .x { display: block; }
+  .fav .x:hover { background: var(--accent); }
+  .uid { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .stats { display: flex; gap: 18px; margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .stats b { color: var(--text); font-weight: 650; margin-right: 4px; }
+  .sig { color: var(--muted); font-size: 13px; white-space: pre-line; margin-top: 8px; max-width: 640px; }
+  .tabbar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); margin: 22px 0 16px; }
+  .tabbar .tab { font-weight: 650; padding: 10px 2px; border-bottom: 2px solid var(--text); margin-bottom: -1px; }
+  .tabbar .note { color: var(--muted); font-size: 13px; margin-left: auto; }
+
+  .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 12px; }
+  .tile { cursor: pointer; min-width: 0; }
+  .tile .cv { position: relative; aspect-ratio: 3 / 4; border-radius: 10px; overflow: hidden; background: var(--line); }
+  .tile .cv img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; opacity: 0; }
+  .tile .cv img.loaded { opacity: 1; }
+  .tile:hover .cv img { transform: scale(1.04); }
+  .tile .cv::after { content: ""; position: absolute; inset: auto 0 0 0; height: 40%; background: linear-gradient(transparent, rgba(0,0,0,.5)); pointer-events: none; }
+  .tile .like { position: absolute; left: 8px; bottom: 6px; color: #fff; font-size: 13px; font-weight: 600; z-index: 1; display: flex; align-items: center; gap: 4px; }
+  .tile .tag { position: absolute; top: 8px; right: 8px; z-index: 1; font-size: 11px; font-weight: 600; color: #fff; background: rgba(0,0,0,.5); padding: 1px 7px; border-radius: 4px; }
+  .tile .top { position: absolute; top: 8px; left: 8px; z-index: 1; font-size: 11px; font-weight: 600; color: #fff; background: var(--accent); padding: 1px 7px; border-radius: 4px; }
+  .tile .busy { position: absolute; inset: 0; z-index: 2; background: rgba(0,0,0,.45); color: #fff; display: none; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
+  .tile.loading .busy { display: flex; }
+  .tile .t { margin-top: 6px; font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* ---------- 作品 ---------- */
+  .back { margin: 26px 0 0; }
+  .meta { margin: 20px 0 16px; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .meta h2 { font-size: 18px; margin: 0; font-weight: 600; }
+  .meta .info { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--line); color: var(--text); margin-right: 6px; vertical-align: 1px; }
+  .actions { display: flex; gap: 8px; }
+
+  .grid { columns: 4 200px; column-gap: 12px; }
+  .card {
+    position: relative; break-inside: avoid; margin: 0 0 12px; border-radius: 10px; overflow: hidden;
+    background: var(--line); cursor: pointer; box-shadow: var(--shadow);
+    outline: 3px solid transparent; outline-offset: -3px; transition: outline-color .15s;
+  }
+  .card img { display: block; width: 100%; height: auto; opacity: 0; transition: opacity .25s; }
+  .card img.loaded { opacity: 1; }
+  .card:hover { outline-color: rgba(254,44,85,.55); }
+  .card.saved { outline-color: var(--ok); }
+  .card { cursor: zoom-in; }
+  .card .play {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 54px; height: 54px; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff;
+    display: grid; place-items: center; pointer-events: none; backdrop-filter: blur(2px);
+  }
+  .card .play svg { width: 24px; height: 24px; margin-left: 4px; }
+  .card .dl {
+    position: absolute; right: 8px; bottom: 8px; z-index: 2; width: 34px; height: 34px; padding: 0;
+    border: 0; border-radius: 50%; cursor: pointer; display: grid; place-items: center;
+    background: rgba(0,0,0,.6); color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.3);
+    transition: background .15s, transform .15s;
+  }
+  .card .dl:hover { background: var(--accent); transform: scale(1.08); }
+  .card .dl svg { width: 18px; height: 18px; }
+  .card.saved .dl { background: var(--ok); }
+  .card.failed .dl { background: #c8143c; }
+  .card.saving .dl { cursor: default; background: rgba(0,0,0,.6); transform: none; }
+  .card .dl .spin { width: 16px; height: 16px; border-width: 2px; }
+  .card .num {
+    position: absolute; top: 8px; left: 8px; font-size: 12px; font-weight: 600;
+    background: rgba(0,0,0,.55); color: #fff; padding: 2px 8px; border-radius: 99px;
+  }
+  .card .bar {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 50px 9px 10px; min-height: 50px;
+    background: linear-gradient(transparent, rgba(0,0,0,.65)); color: #fff; font-size: 12px; font-weight: 600;
+    display: flex; align-items: center; gap: 6px; opacity: 0; transition: opacity .15s;
+  }
+  .card.saving .bar, .card.saved .bar, .card.failed .bar { opacity: 1; }
+  .card.saved .bar { background: linear-gradient(transparent, rgba(20,110,60,.85)); }
+  .card.failed .bar { background: linear-gradient(transparent, rgba(180,20,50,.85)); }
+  .card .bar a { color: #fff; margin-left: auto; font-weight: 500; opacity: .9; white-space: nowrap; }
+  .card .bar .fn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---------- 大图浏览层 ---------- */
+  .lb {
+    position: fixed; inset: 0; z-index: 10; display: none;
+    background: rgba(10,10,12,.92); backdrop-filter: blur(6px);
+    align-items: center; justify-content: center;
+  }
+  .lb.show { display: flex; }
+  .lb img, .lb video {
+    max-width: calc(100vw - 140px); max-height: calc(100vh - 110px);
+    object-fit: contain; border-radius: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.5);
+    user-select: none;
+  }
+  .lb .nav, .lb .close {
+    position: absolute; border: 0; background: rgba(255,255,255,.12); color: #fff;
+    width: 48px; height: 48px; border-radius: 50%; font-size: 22px; padding: 0;
+    display: grid; place-items: center; cursor: pointer; font-weight: 400;
+  }
+  .lb .nav:hover, .lb .close:hover { background: rgba(255,255,255,.24); }
+  .lb .nav:disabled { opacity: .25; cursor: default; }
+  .lb .prev { left: 20px; top: 50%; transform: translateY(-50%); }
+  .lb .next { right: 20px; top: 50%; transform: translateY(-50%); }
+  .lb .close { top: 18px; right: 20px; width: 40px; height: 40px; font-size: 18px; }
+  .lb .foot {
+    position: absolute; left: 0; right: 0; bottom: 18px;
+    display: flex; justify-content: center; align-items: center; gap: 14px; color: #ddd; font-size: 14px;
+  }
+  .lb video { background: #000; outline: none; }
+  .lb .foot .save { background: var(--accent); color: #fff; height: 36px; padding: 0 18px; display: inline-flex; align-items: center; gap: 6px; }
+  .lb .foot .save svg { width: 16px; height: 16px; }
+  .lb .foot .save.done { background: var(--ok); cursor: default; }
+  .lb .foot .save:disabled { opacity: .8; }
+  .lb .loadtip { position: absolute; color: #bbb; font-size: 14px; display: none; align-items: center; gap: 8px; }
+  .lb.loading .loadtip { display: flex; }
+  @media (max-width: 640px) {
+    .lb img, .lb video { max-width: 100vw; max-height: calc(100vh - 140px); border-radius: 0; }
+    .lb .prev { left: 6px; } .lb .next { right: 6px; }
+    .profile { gap: 14px; } .avatar { width: 72px; height: 72px; }
+    .wall { grid-template-columns: repeat(3, 1fr); gap: 10px 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>抖音图片抓取</h1>
+    <div class="login" id="login">
+      <span id="loginText"><span class="dot"></span>检查登录状态…</span>
+      <button class="ghost" id="loginBtn" style="display:none"></button>
+    </div>
+  </div>
+  <p class="sub">粘贴作品链接或用户主页链接。用户主页会列出 TA 的作品，点进作品后点卡片放大、点右下角 ↓ 下载。默认存到 <code>download/作者名_抖音号/</code>。</p>
+
+  <div class="input">
+    <textarea id="text" rows="2" placeholder="把抖音「复制链接」得到的整段文字粘贴到这里，粘贴后会自动抓取"></textarea>
+    <button class="primary" id="go">抓取</button>
+  </div>
+  <div class="dirrow">
+    <label for="dir">保存到</label>
+    <span class="box"><code>download/</code><input id="dir" spellcheck="false" autocomplete="off"
+      placeholder="留空 = 按作者分（作者名_抖音号）"></span>
+    <span class="now" id="dirNow"></span>
+  </div>
+  <div class="favs" id="favs">
+    <div class="hd"><span>收藏的用户</span><span id="favNote"></span></div>
+    <div class="favlist" id="favList"></div>
+  </div>
+  <div class="status" id="status"></div>
+
+  <!-- 用户主页 -->
+  <section class="view" id="userView">
+    <div class="profile">
+      <img class="avatar" id="avatar" alt="">
+      <div>
+        <h2><span id="nick"></span><button class="favbtn" id="favBtn"></button></h2>
+        <div class="uid" id="uid"></div>
+        <div class="stats" id="stats"></div>
+        <div class="sig" id="sig"></div>
+      </div>
+    </div>
+    <div class="tabbar">
+      <span class="tab" id="tabLabel">作品</span>
+      <span class="note" id="wallNote"></span>
+    </div>
+    <div class="wall" id="wall"></div>
+    <div class="more" id="more"><button class="ghost" id="moreBtn">加载更多</button></div>
+  </section>
+
+  <!-- 单个作品 -->
+  <section class="view" id="postView">
+    <button class="ghost back" id="back">← 返回主页</button>
+    <div class="meta">
+      <div>
+        <h2 id="title"></h2>
+        <div class="info" id="info"></div>
+      </div>
+      <div class="actions">
+        <button class="ghost" id="saveAll">全部保存</button>
+        <button class="ghost" id="openDir">打开保存文件夹</button>
+      </div>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+</div>
+
+<div class="lb" id="lb" aria-hidden="true">
+  <button class="close" id="lbClose" title="关闭 (Esc)">✕</button>
+  <button class="nav prev" id="lbPrev" title="上一张 (←)">‹</button>
+  <span class="loadtip"><span class="spin"></span>加载中…</span>
+  <img id="lbImg" alt="">
+  <video id="lbVideo" controls playsinline preload="metadata"></video>
+  <button class="nav next" id="lbNext" title="下一张 (→)">›</button>
+  <div class="foot">
+    <span id="lbCount"></span>
+    <button class="save" id="lbSave"></button>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let user = null;      // 当前用户主页数据
+let current = null;   // 当前打开的作品 {token, items, ...}
+let busy = false;
+
+function setStatus(msg, kind) {
+  const el = $("status");
+  el.className = "status" + (kind === "err" ? " err" : "");
+  el.innerHTML = kind === "loading" ? `<span class="spin"></span><span></span>` : "<span></span>";
+  el.lastChild.textContent = msg || "";
+}
+
+// ---------------------------------------------------------------- 收藏的用户
+// 本地 (favorites.json) 只存 sec_uid; 头像和昵称每次打开页面重新读
+let favIds = [];
+let favInfo = {};          // sec_uid -> {nickname, unique_id, avatar} 或 {failed: true}
+let favState = "";         // "" / "loading" / 出错信息
+
+async function loadFavorites() {
+  try {
+    favIds = (await fetch("/api/favorites").then((r) => r.json())).ids || [];
+  } catch { favIds = []; }
+  favInfo = {};
+  if (!favIds.length) return renderFavs();
+  favState = "loading";
+  renderFavs();
+  try {
+    const r = await api("/api/favorites/profiles", {});
+    const t = Date.now();
+    favIds.forEach((sec) => {
+      const u = r.users[sec];
+      if (!favInfo[sec]) favInfo[sec] = u ? { ...u, avatar: `/api/favavatar?s=${encodeURIComponent(sec)}&t=${t}` } : { failed: true };
+    });
+    favState = "";
+  } catch (e) {
+    favIds.forEach((sec) => { favInfo[sec] = favInfo[sec] || { failed: true }; });
+    favState = "读取失败：" + e.message;
+  }
+  renderFavs();
+}
+
+function renderFavs() {
+  $("favs").classList.toggle("show", favIds.length > 0);
+  $("favNote").textContent = favState === "loading" ? "· 正在读取头像和昵称…" : favState ? "· " + favState : "";
+  const list = $("favList");
+  list.innerHTML = "";
+  favIds.forEach((sec) => {
+    const info = favInfo[sec];
+    const el = document.createElement("div");
+    el.className = "fav" + (!info ? " loading" : info.failed ? " failed" : "") + (user && user.sec_uid === sec ? " active" : "");
+    el.title = info && !info.failed ? `打开 ${info.nickname} 的主页` : "打开这个用户的主页";
+    let av;
+    if (info && info.avatar) {
+      av = document.createElement("img");
+      av.alt = "";
+      av.src = info.avatar;
+    } else {
+      av = document.createElement("span");
+      av.className = "ph";
+    }
+    const tx = document.createElement("span");
+    tx.className = "tx";
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = !info ? "加载中…" : info.failed ? "读取失败，点击打开" : info.nickname;
+    tx.append(nm);
+    if (info && info.unique_id) {
+      const id = document.createElement("span");
+      id.className = "id";
+      id.textContent = "抖音号 " + info.unique_id;
+      tx.append(id);
+    }
+    const x = document.createElement("button");
+    x.className = "x";
+    x.textContent = "✕";
+    x.title = "取消收藏";
+    x.onclick = (e) => { e.stopPropagation(); toggleFav(sec, false); };
+    el.append(av, tx, x);
+    el.onclick = () => openFav(sec);
+    list.append(el);
+  });
+}
+
+function openFav(sec) {
+  if (busy) return;
+  $("text").value = `https://www.iesdouyin.com/share/user/${sec}`;
+  grab();
+}
+
+function paintFavBtn() {
+  const btn = $("favBtn");
+  if (!user || !user.sec_uid) { btn.style.display = "none"; return; }
+  btn.style.display = "";
+  const on = favIds.includes(user.sec_uid);
+  btn.classList.toggle("on", on);
+  btn.textContent = on ? "★ 已收藏" : "☆ 收藏用户";
+  btn.title = on ? "点击取消收藏" : "收藏后在页面上方一键打开 TA 的主页";
+}
+
+async function toggleFav(sec, add) {
+  const btn = $("favBtn");
+  btn.disabled = true;
+  const name = (favInfo[sec] && favInfo[sec].nickname) || (user && user.sec_uid === sec ? user.nickname : "");
+  try {
+    const r = await api(add ? "/api/favorites/add" : "/api/favorites/remove", { sec_uid: sec });
+    favIds = r.ids;
+    if (add && user && user.sec_uid === sec) {
+      // 刚收藏的就是正在看的主页: 头像昵称直接用页面上已经读到的
+      favInfo[sec] = { nickname: user.nickname, unique_id: user.unique_id !== "0" ? user.unique_id : "",
+                       avatar: `/api/cover?u=${user.token}&i=-1` };
+    }
+    if (!add) delete favInfo[sec];
+    setStatus(add ? `已收藏 ${name}` : `已取消收藏 ${name}`);
+  } catch (e) {
+    setStatus((add ? "收藏" : "取消收藏") + "失败：" + e.message, "err");
+  }
+  btn.disabled = false;
+  renderFavs();
+  paintFavBtn();
+}
+$("favBtn").onclick = () => user && toggleFav(user.sec_uid, !favIds.includes(user.sec_uid));
+
+// ---------------------------------------------------------------- 保存目录
+const DIR_KEY = "douyin.saveDir";
+$("dir").value = localStorage.getItem(DIR_KEY) || "";
+const getDir = () => $("dir").value.trim();
+
+function paintDir() {
+  const el = $("dirNow");
+  el.innerHTML = "";
+  if (current && current.dir != null) {
+    el.append("→ 这个作品存到 ");
+    const c = document.createElement("code");
+    c.textContent = `download/${current.dir}/`;
+    el.append(c);
+  } else if (!getDir()) {
+    el.textContent = "";
+  }
+}
+
+let dirTimer = null;
+$("dir").addEventListener("input", () => {
+  clearTimeout(dirTimer);
+  dirTimer = setTimeout(onDirChange, 350);
+});
+async function onDirChange() {
+  localStorage.setItem(DIR_KEY, getDir());
+  if (!current) return paintDir();
+  const p = current;
+  try {
+    const r = await api("/api/saved", { token: p.token, dir: getDir() });
+    if (current !== p) return;
+    p.dir = r.dir;
+    r.saved.forEach((v, i) => { p.items[i].saved = v; });
+    document.querySelectorAll("#grid .card").forEach((card, i) => {
+      if (!card.classList.contains("saving")) paintBar(card, p.items[i]);
+    });
+    renderInfo();
+    paintLb();
+  } catch (e) {
+    setStatus("保存目录不对：" + e.message, "err");
+  }
+  paintDir();
+}
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok || data.error) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+function fmtNum(n) {
+  n = Number(n) || 0;
+  if (n >= 1e8) return (n / 1e8).toFixed(1).replace(/\.0$/, "") + "亿";
+  if (n >= 1e4) return (n / 1e4).toFixed(1).replace(/\.0$/, "") + "万";
+  return String(n);
+}
+function fmtDur(d) {
+  // 列表接口给的是秒, 个别接口给毫秒
+  const s = Math.round(d > 3600 ? d / 1000 : d || 0);
+  return s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
+}
+
+function show(view) {
+  $("userView").classList.toggle("show", view === "user");
+  $("postView").classList.toggle("show", view === "post");
+}
+
+// ---------------------------------------------------------------- 抓取
+async function grab() {
+  const text = $("text").value.trim();
+  if (!text || busy) return;
+  busy = true;
+  $("go").disabled = true;
+  setStatus("正在打开分享页读取…（一般 5–15 秒）", "loading");
+  try {
+    const data = await api("/api/parse", { text, dir: getDir() });
+    if (data.type === "user") {
+      user = data; current = null; paintDir();
+      renderUser();
+      renderFavs();
+      show("user");
+      history.replaceState({ view: "user" }, "");
+      if (data.source_note) setStatus(data.source_note, "err");
+      else setStatus(`已列出 ${user.posts.length} 个作品，点开作品挑图`);
+    } else {
+      user = null;
+      openPostData(data, false);
+      setStatus(postHint(data));
+    }
+  } catch (e) {
+    setStatus("抓取失败：" + e.message, "err");
+  } finally {
+    busy = false;
+    $("go").disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- 用户主页
+function renderUser() {
+  const u = user;
+  $("avatar").src = `/api/cover?u=${u.token}&i=-1`;
+  $("nick").textContent = u.nickname;
+  paintFavBtn();
+  $("uid").textContent = u.unique_id ? `抖音号：${u.unique_id}` : "";
+  $("stats").innerHTML = "";
+  [["获赞", u.total_favorited], ["关注", u.following_count], ["粉丝", u.follower_count]].forEach(([k, v]) => {
+    const s = document.createElement("span");
+    const b = document.createElement("b");
+    b.textContent = fmtNum(v);
+    s.append(b, k);
+    $("stats").append(s);
+  });
+  $("sig").textContent = u.signature || "";
+  $("tabLabel").textContent = `作品 ${u.aweme_count}`;
+
+  const wall = $("wall");
+  wall.innerHTML = "";
+  u.posts.forEach((p, i) => wall.append(makeTile(p, i)));
+  renderWallNote();
+}
+
+function makeTile(p, i) {
+  const tile = document.createElement("div");
+  tile.className = "tile";
+  tile.innerHTML = `
+    <div class="cv">
+      <img loading="lazy" alt="">
+      ${p.is_top ? '<span class="top">置顶</span>' : ""}
+      <span class="tag">${p.is_images ? "图文" : fmtDur(p.duration) || "视频"}</span>
+      <span class="like">♡ <span></span></span>
+      <div class="busy"><span class="spin"></span>打开中…</div>
+    </div>
+    <div class="t"></div>`;
+  const img = tile.querySelector("img");
+  img.onload = () => img.classList.add("loaded");
+  img.src = `/api/cover?u=${user.token}&i=${i}`;
+  tile.querySelector(".like span").textContent = fmtNum(p.digg);
+  tile.querySelector(".t").textContent = p.title;
+  tile.title = p.title;
+  tile.onclick = () => openFromUser(i, tile);
+  return tile;
+}
+
+function renderWallNote() {
+  const u = user;
+  const note = $("wallNote");
+  note.innerHTML = "";
+  const canMore = u.source === "pc" && u.has_more;
+  $("more").classList.toggle("show", canMore);
+  if (u.source === "pc") {
+    note.textContent = u.has_more
+      ? `已加载 ${u.posts.length} / ${u.aweme_count}，往下滚动加载更多`
+      : `已全部加载 ${u.posts.length} 个` +
+        (u.posts.length < u.aweme_count ? `（主页计数 ${u.aweme_count}，差的一般是不公开或已删除的作品）` : "");
+  } else if (u.has_more && u.posts.length < u.aweme_count) {
+    note.append(`未登录只能看到最新 ${u.posts.length} 个（共 ${u.aweme_count} 个）· `);
+    const b = document.createElement("button");
+    b.className = "link";
+    b.textContent = loggedIn ? "重新抓取以加载全部" : "登录后加载全部";
+    b.onclick = () => (loggedIn ? grab(true) : startLogin());
+    note.append(b);
+  }
+}
+
+let loadingMore = false;
+async function loadMore() {
+  if (!user || user.source !== "pc" || !user.has_more || loadingMore) return;
+  loadingMore = true;
+  const btn = $("moreBtn");
+  btn.innerHTML = `<span class="spin"></span>加载中…`;
+  const u = user;
+  try {
+    const data = await api("/api/more", { user: u.token });
+    if (user !== u) return;            // 期间换了别的主页
+    data.posts.forEach((p, k) => {
+      u.posts.push(p);
+      $("wall").append(makeTile(p, data.start + k));
+    });
+    u.has_more = data.has_more;
+    if (!data.posts.length && data.has_more) setStatus("这次没加载到新作品，可以再点一次「加载更多」");
+    else if (user === u && $("userView").classList.contains("show")) setStatus(`已列出 ${u.posts.length} 个作品，点开作品挑图`);
+  } catch (e) {
+    setStatus("加载更多失败：" + e.message, "err");
+  } finally {
+    loadingMore = false;
+    btn.textContent = "加载更多";
+    if (user === u) renderWallNote();
+  }
+}
+// 滚到作品墙底部附近自动加载
+new IntersectionObserver((es) => {
+  if (es.some((e) => e.isIntersecting) && $("userView").classList.contains("show")) loadMore();
+}, { rootMargin: "600px" }).observe($("more"));
+
+async function openFromUser(i, tile) {
+  if (busy) return;
+  busy = true;
+  tile.classList.add("loading");
+  setStatus("正在打开作品…", "loading");
+  try {
+    const data = await api("/api/open", { user: user.token, index: i, dir: getDir() });
+    openPostData(data, true);
+    setStatus(postHint(data));
+  } catch (e) {
+    setStatus("打开失败：" + e.message, "err");
+  } finally {
+    busy = false;
+    tile.classList.remove("loading");
+  }
+}
+
+// ---------------------------------------------------------------- 作品
+function openPostData(data, fromUser) {
+  current = data;
+  renderPost();
+  paintDir();
+  show("post");
+  $("back").style.display = fromUser ? "" : "none";
+  if (fromUser) {
+    $("back").textContent = `← 返回 ${user.nickname} 的主页`;
+    history.pushState({ view: "post" }, "");
+  } else {
+    history.replaceState({ view: "post" }, "");
+  }
+  window.scrollTo({ top: 0 });
+}
+
+function backToUser() {
+  if (!user) return;
+  closeLb();
+  current = null;
+  paintDir();
+  show("user");
+  setStatus(`已列出 ${user.posts.length} 个作品，点开作品挑图`);
+}
+
+const ICON_DL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>`;
+const ICON_OK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
+const ICON_RETRY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>`;
+const ICON_PLAY = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>`;
+
+function postHint(p) {
+  if (!p.items.length) return "这个作品里没有可下载的内容";
+  const hasVideo = p.items.some((x) => x.kind === "video");
+  return (hasVideo ? "点封面放大、点视频播放" : "点图片放大查看") + "；右下角 ↓ 下载";
+}
+const unit = (p) => (p.kind === "图文" ? "张" : "个");
+
+function renderPost() {
+  const p = current;
+  $("title").textContent = p.title;
+  renderInfo();
+  const grid = $("grid");
+  grid.innerHTML = "";
+  const cover = p.items.find((x) => x.kind === "image");
+  p.items.forEach((it, i) => {
+    const card = document.createElement("div");
+    card.className = "card" + (it.saved ? " saved" : "");
+    card.title = it.kind === "video" ? "点击播放" : "点击放大";
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.alt = it.file;
+    const dims = it.kind === "video" && cover ? cover : it;   // 视频卡片显示的是封面
+    if (dims.width && dims.height) { img.width = dims.width; img.height = dims.height; }
+    img.onload = () => img.classList.add("loaded");
+    img.src = `/api/thumb?t=${p.token}&i=${i}`;
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = it.kind === "video" && it.height ? `视频 ${Math.min(it.width, it.height)}p` : it.label;
+    const dl = document.createElement("button");
+    dl.className = "dl";
+    dl.onclick = (e) => { e.stopPropagation(); onDownload(i, card); };
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    card.append(img, num, bar, dl);
+    if (it.kind === "video") {
+      const play = document.createElement("span");
+      play.className = "play";
+      play.innerHTML = ICON_PLAY;
+      card.append(play);
+    }
+    paintBar(card, it);
+    card.onclick = () => openLb(i);
+    grid.append(card);
+  });
+}
+
+function renderInfo() {
+  const p = current;
+  const savedCount = p.items.filter((x) => x.saved).length;
+  $("info").innerHTML = "";
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = p.kind;
+  const what = p.kind === "视频"
+    ? (p.items.some((x) => x.kind === "video") ? "封面 + 视频" : "只有封面（没拿到视频地址）")
+    : "共 " + p.items.length + " 张";
+  $("info").append(badge, `${what} · 作品 ID ${p.id}` + (savedCount ? ` · 已保存 ${savedCount} ${unit(p)}` : ""));
+}
+
+function paintBar(card, it, state, msg) {
+  const bar = card.querySelector(".bar");
+  const dl = card.querySelector(".dl");
+  card.classList.toggle("saving", state === "saving");
+  card.classList.toggle("failed", state === "failed");
+  card.classList.toggle("saved", !state && it.saved);
+  bar.innerHTML = "";
+  if (state === "saving") {
+    bar.textContent = it.kind === "video" ? "下载视频中…" : "保存中…";
+    dl.innerHTML = `<span class="spin"></span>`;
+    dl.title = "正在保存";
+  } else if (state === "failed") {
+    bar.textContent = "保存失败：" + msg;
+    dl.innerHTML = ICON_RETRY;
+    dl.title = "重试下载";
+  } else if (it.saved) {
+    bar.textContent = "✓ 已保存";
+    dl.innerHTML = ICON_OK;
+    dl.title = `已保存为 ${it.file}，点击在文件夹中显示`;
+  } else {
+    dl.innerHTML = ICON_DL;
+    dl.title = `下载到 download/${current.dir}/${it.file}`;
+  }
+}
+
+function onDownload(i, card) {
+  const it = current.items[i];
+  if (card.classList.contains("saving")) return;
+  if (it.saved) api("/api/reveal", { token: current.token, dir: getDir(), file: it.file });
+  else saveOne(i, card);
+}
+
+async function saveOne(i, card) {
+  const p = current;
+  const it = p.items[i];
+  if (card.classList.contains("saving") || it.saved) return;
+  paintBar(card, it, "saving");
+  if (it.kind === "video") setStatus("正在下载视频，大的视频要等一会…", "loading");
+  if (lbIndex === i) paintLb();
+  try {
+    const r = await api("/api/save", { token: p.token, index: i, dir: getDir() });
+    it.saved = true;
+    if (r.dir !== p.dir) {            // 保存过程中改了目录: 以实际存的为准
+      p.dir = r.dir;
+      paintDir();
+    }
+    paintBar(card, it);
+    renderInfo();
+    const n = p.items.filter((x) => x.saved).length;
+    setStatus(`已保存到 download/${r.dir}/${it.file}（本作品已存 ${n}/${p.items.length} ${unit(p)}）`);
+  } catch (e) {
+    paintBar(card, it, "failed", e.message);
+    setStatus("保存失败：" + e.message, "err");
+  }
+  if (lbIndex === i && current === p) paintLb();
+}
+
+// ---------------------------------------------------------------- 大图浏览
+let lbIndex = -1;
+const lb = $("lb");
+
+function openLb(i) {
+  lbIndex = i;
+  lb.classList.add("show");
+  lb.setAttribute("aria-hidden", "false");
+  document.body.style.overflow = "hidden";
+  paintLb();
+}
+function closeLb() {
+  lbIndex = -1;
+  stopVideo();
+  lb.classList.remove("show", "loading");
+  lb.setAttribute("aria-hidden", "true");
+  document.body.style.overflow = "";
+}
+function stepLb(d) {
+  const j = lbIndex + d;
+  if (j >= 0 && j < current.items.length) { lbIndex = j; paintLb(); }
+}
+function stopVideo() {
+  const v = $("lbVideo");
+  v.pause();
+  if (v.getAttribute("src")) { v.removeAttribute("src"); v.load(); }   // 断开视频流
+}
+function paintLb() {
+  if (lbIndex < 0 || !current) return;
+  const it = current.items[lbIndex];
+  const n = current.items.length;
+  const img = $("lbImg"), video = $("lbVideo");
+  const isVideo = it.kind === "video";
+  img.style.display = isVideo ? "none" : "";
+  video.style.display = isVideo ? "" : "none";
+  if (isVideo) {
+    const vsrc = `/api/video?t=${current.token}&i=${lbIndex}`;
+    if (video.getAttribute("src") !== vsrc) {
+      lb.classList.add("loading");
+      video.onloadeddata = () => lb.classList.remove("loading");
+      video.onerror = () => { lb.classList.remove("loading"); setStatus("视频播放失败，可以直接下载试试", "err"); };
+      video.src = vsrc;
+      video.play().catch(() => {});
+    }
+  } else {
+    stopVideo();
+    const src = `/api/img?t=${current.token}&i=${lbIndex}`;
+    if (img.getAttribute("src") !== src) {
+      lb.classList.add("loading");
+      img.style.visibility = "hidden";
+      img.onload = img.onerror = () => { lb.classList.remove("loading"); img.style.visibility = ""; };
+      img.src = src;
+    }
+    img.alt = it.file;
+  }
+  $("lbCount").textContent = n > 1 ? `${lbIndex + 1} / ${n}` : "";
+  $("lbPrev").disabled = lbIndex === 0;
+  $("lbNext").disabled = lbIndex === n - 1;
+  $("lbPrev").style.display = $("lbNext").style.display = n > 1 ? "" : "none";
+  const card = document.querySelectorAll("#grid .card")[lbIndex];
+  const btn = $("lbSave");
+  const saving = card && card.classList.contains("saving");
+  btn.classList.toggle("done", !!it.saved);
+  btn.disabled = saving || it.saved;
+  btn.innerHTML = it.saved ? "✓ 已保存" : saving ? "保存中…" : ICON_DL + (isVideo ? "下载视频" : "下载这张");
+}
+
+// ---------------------------------------------------------------- 登录
+let loggedIn = false;
+let loginPoll = null;
+
+function paintLogin(s) {
+  loggedIn = !!s.logged_in;
+  const box = $("login"), btn = $("loginBtn");
+  box.classList.toggle("on", loggedIn);
+  box.classList.toggle("wait", s.state === "waiting");
+  const text = s.state === "waiting" ? "等待扫码登录（看弹出的 Chrome 窗口）"
+    : loggedIn ? "已登录抖音" : "未登录";
+  $("loginText").innerHTML = `<span class="dot"></span>`;
+  $("loginText").append(text);
+  btn.style.display = s.state === "waiting" ? "none" : "";
+  btn.textContent = loggedIn ? "退出登录" : "登录抖音";
+  if (user) renderWallNote();
+}
+
+async function refreshLogin() {
+  try {
+    const r = await fetch("/api/login/status").then((r) => r.json());
+    paintLogin(r);
+    return r;
+  } catch (e) {
+    $("loginText").textContent = "登录状态未知";
+  }
+}
+
+async function startLogin() {
+  try {
+    paintLogin(await api("/api/login"));
+  } catch (e) {
+    setStatus("打开登录窗口失败：" + e.message, "err");
+    return;
+  }
+  setStatus("已打开一个 Chrome 窗口：在里面点「登录」，用抖音 App 扫码。登录成功后窗口会自动关闭。");
+  clearInterval(loginPoll);
+  loginPoll = setInterval(async () => {
+    const r = await refreshLogin();
+    if (!r || r.state === "waiting") return;
+    clearInterval(loginPoll);
+    if (r.logged_in) {
+      setStatus("登录成功");
+      if (user && user.source !== "pc") grab(true);     // 正在看的主页按登录模式重新抓
+    } else {
+      setStatus(r.state === "timeout" ? "5 分钟内没有完成登录，已关闭登录窗口" : "登录窗口已关闭，没有登录", "err");
+    }
+  }, 2000);
+}
+
+async function logout() {
+  if (!confirm("退出登录？会清掉这个工具保存的抖音登录状态。")) return;
+  try {
+    paintLogin(await api("/api/logout"));
+    setStatus("已退出登录");
+  } catch (e) {
+    setStatus("退出失败：" + e.message, "err");
+  }
+}
+
+// ---------------------------------------------------------------- 事件
+$("loginBtn").onclick = () => (loggedIn ? logout() : startLogin());
+$("moreBtn").onclick = loadMore;
+refreshLogin();
+loadFavorites();
+$("go").onclick = grab;
+$("text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); grab(); }
+});
+$("text").addEventListener("paste", () => setTimeout(grab, 0));
+$("back").onclick = () => history.back();
+window.addEventListener("popstate", () => { if (user && current) backToUser(); });
+$("saveAll").onclick = async () => {
+  if (!current) return;
+  const cards = [...document.querySelectorAll("#grid .card")];
+  for (let i = 0; i < cards.length; i++) await saveOne(i, cards[i]);
+};
+$("openDir").onclick = () => api("/api/reveal", { token: current && current.token, dir: getDir() });
+
+$("lbClose").onclick = closeLb;
+$("lbPrev").onclick = (e) => { e.stopPropagation(); stepLb(-1); };
+$("lbNext").onclick = (e) => { e.stopPropagation(); stepLb(1); };
+$("lbSave").onclick = (e) => {
+  e.stopPropagation();
+  const card = document.querySelectorAll("#grid .card")[lbIndex];
+  saveOne(lbIndex, card);
+};
+lb.addEventListener("click", (e) => { if (e.target === lb) closeLb(); });
+document.addEventListener("keydown", (e) => {
+  if (lbIndex < 0) return;
+  if (e.key === "Escape") closeLb();
+  else if (e.key === "ArrowLeft") stepLb(-1);
+  else if (e.key === "ArrowRight") stepLb(1);
+});
+</script>
+</body>
+</html>

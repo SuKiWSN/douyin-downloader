@@ -1,0 +1,18 @@
+# 运行环境
+.venv/
+__pycache__/
+*.pyc
+
+# 抖音登录状态 (含登录凭据, 千万不要上传)
+.douyin_profile/
+
+# 下载的图片/视频和个人数据
+download/
+favorites.json
+favorites.tmp
+*.part
+
+# 本机工具配置
+.claude/
+.DS_Store
+Thumbs.db
