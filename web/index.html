@@ -673,7 +673,7 @@ function renderWallNote() {
   } else if (u.source === "pc") {
     const total = t.count;
     note.textContent = lst.has_more
-      ? `已加载 ${n}${total ? " / " + total : ""}，往下滚动加载更多`
+      ? ""
       : `已全部加载 ${n} 个` +
         (total && n < total ? `（主页计数 ${total}，差的一般是不公开或已删除的作品）` : "");
   } else if (lst.has_more && n < u.aweme_count) {
