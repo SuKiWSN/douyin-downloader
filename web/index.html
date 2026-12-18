@@ -128,8 +128,19 @@
   .stats b { color: var(--text); font-weight: 650; margin-right: 4px; }
   .sig { color: var(--muted); font-size: 13px; white-space: pre-line; margin-top: 8px; max-width: 640px; }
   .tabbar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); margin: 22px 0 16px; }
-  .tabbar .tab { font-weight: 650; padding: 10px 2px; border-bottom: 2px solid var(--text); margin-bottom: -1px; }
-  .tabbar .note { color: var(--muted); font-size: 13px; margin-left: auto; }
+  .tabs { display: flex; gap: 30px; }
+  .tabbar .tab {
+    background: none; border: 0; border-radius: 0; height: auto; padding: 10px 2px; margin-bottom: -1px;
+    font-size: 16px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent;
+    display: inline-flex; align-items: baseline; gap: 5px; transition: color .15s;
+  }
+  .tabbar .tab:hover { color: var(--text); }
+  .tabbar .tab.on { color: var(--text); border-bottom-color: var(--text); }
+  .tabbar .tab .n { font-size: 14px; font-weight: 500; }
+  .tabbar .tab.locked { opacity: .6; }
+  .tabbar .tab .lock { width: 13px; height: 13px; align-self: center; }
+  .tabbar .note { color: var(--muted); font-size: 13px; margin-left: auto; text-align: right; }
+  .empty { color: var(--muted); font-size: 14px; text-align: center; padding: 50px 0; }
 
   .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 12px; }
   .tile { cursor: pointer; min-width: 0; }
@@ -144,6 +155,7 @@
   .tile .busy { position: absolute; inset: 0; z-index: 2; background: rgba(0,0,0,.45); color: #fff; display: none; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
   .tile.loading .busy { display: flex; }
   .tile .t { margin-top: 6px; font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .tile .au { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* ---------- 作品 ---------- */
   .back { margin: 26px 0 0; }
@@ -277,10 +289,11 @@
       </div>
     </div>
     <div class="tabbar">
-      <span class="tab" id="tabLabel">作品</span>
+      <div class="tabs" id="tabs"></div>
       <span class="note" id="wallNote"></span>
     </div>
     <div class="wall" id="wall"></div>
+    <div class="empty" id="empty" style="display:none"></div>
     <div class="more" id="more"><button class="ghost" id="moreBtn">加载更多</button></div>
   </section>
 
@@ -519,12 +532,17 @@ async function grab() {
     const data = await api("/api/parse", { text, dir: getDir() });
     if (data.type === "user") {
       user = data; current = null; paintDir();
+      user.tab = "post";
+      user.lists = {};
+      data.tabs.forEach((t) => {
+        user.lists[t.key] = { posts: t.posts, has_more: t.has_more, loaded: t.loaded, loading: false };
+      });
       renderUser();
       renderFavs();
       show("user");
       history.replaceState({ view: "user" }, "");
       if (data.source_note) setStatus(data.source_note, "err");
-      else setStatus(`已列出 ${user.posts.length} 个作品，点开作品挑图`);
+      else setStatus(listedMsg());
     } else {
       user = null;
       openPostData(data, false);
@@ -554,21 +572,70 @@ function renderUser() {
     $("stats").append(s);
   });
   $("sig").textContent = u.signature || "";
-  $("tabLabel").textContent = `作品 ${u.aweme_count}`;
+  renderTabs();
+  renderWall();
+}
 
+// ---------- 标签页: 作品 / 喜欢 / 收藏 (和抖音一样的排版) ----------
+const ICON_LOCK = `<svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+const TAB_WHAT = { post: "作品", like: "喜欢的作品", collect: "收藏的作品" };
+const tabInfo = (key) => user.tabs.find((t) => t.key === key);
+const curList = () => user.lists[user.tab];
+const listedMsg = () => `已列出 ${curList().posts.length} 个${TAB_WHAT[user.tab]}，点开作品挑图`;
+
+function renderTabs() {
+  const box = $("tabs");
+  box.innerHTML = "";
+  user.tabs.forEach((t) => {
+    const lst = user.lists[t.key];
+    const b = document.createElement("button");
+    const open = t.state === "open";
+    b.className = "tab" + (t.key === user.tab ? " on" : "") + (open ? "" : " locked");
+    b.append(t.label);
+    // 收藏没有总数, 全部加载完后显示加载到的个数
+    const count = t.count != null ? t.count : lst && lst.loaded && !lst.has_more ? lst.posts.length : null;
+    if (open && count != null) {
+      const n = document.createElement("span");
+      n.className = "n";
+      n.textContent = fmtNum(count);
+      b.append(n);
+    }
+    if (!open) b.insertAdjacentHTML("beforeend", ICON_LOCK);
+    b.title = t.hint || "";
+    b.onclick = () => switchTab(t.key);
+    box.append(b);
+  });
+}
+
+function switchTab(key) {
+  const t = tabInfo(key);
+  if (t.state !== "open") {
+    setStatus(t.state === "login" ? t.hint + "（右上角「登录抖音」）" : t.hint, t.state === "login" ? "" : "err");
+    return;
+  }
+  if (user.tab === key) return;
+  user.tab = key;
+  user.scrollY = 0;
+  renderTabs();
+  renderWall();
+  if (!curList().loaded) loadMore();
+  else setStatus(listedMsg());
+}
+
+function renderWall() {
   const wall = $("wall");
   wall.innerHTML = "";
-  u.posts.forEach((p, i) => wall.append(makeTile(p, i)));
+  curList().posts.forEach((p, i) => wall.append(makeTile(p, i, user.tab)));
   renderWallNote();
 }
 
-function makeTile(p, i) {
+function makeTile(p, i, tab) {
   const tile = document.createElement("div");
   tile.className = "tile";
   tile.innerHTML = `
     <div class="cv">
       <img loading="lazy" alt="">
-      ${p.is_top ? '<span class="top">置顶</span>' : ""}
+      ${p.is_top && tab === "post" ? '<span class="top">置顶</span>' : ""}
       <span class="tag">${p.is_images ? "图文" : fmtDur(p.duration) || "视频"}</span>
       <span class="like">♡ <span></span></span>
       <div class="busy"><span class="spin"></span>打开中…</div>
@@ -576,27 +643,41 @@ function makeTile(p, i) {
     <div class="t"></div>`;
   const img = tile.querySelector("img");
   img.onload = () => img.classList.add("loaded");
-  img.src = `/api/cover?u=${user.token}&i=${i}`;
+  img.src = `/api/cover?u=${user.token}&i=${i}&tab=${tab}`;
   tile.querySelector(".like span").textContent = fmtNum(p.digg);
   tile.querySelector(".t").textContent = p.title;
+  if (tab !== "post" && p.author) {           // 喜欢/收藏里是别人的作品, 标出作者
+    const au = document.createElement("div");
+    au.className = "au";
+    au.textContent = "@" + p.author;
+    tile.append(au);
+  }
   tile.title = p.title;
-  tile.onclick = () => openFromUser(i, tile);
+  tile.onclick = () => openFromUser(i, tile, tab);
   return tile;
 }
 
 function renderWallNote() {
   const u = user;
+  const lst = curList();
+  const t = tabInfo(u.tab);
+  const n = lst.posts.length;
   const note = $("wallNote");
   note.innerHTML = "";
-  const canMore = u.source === "pc" && u.has_more;
-  $("more").classList.toggle("show", canMore);
-  if (u.source === "pc") {
-    note.textContent = u.has_more
-      ? `已加载 ${u.posts.length} / ${u.aweme_count}，往下滚动加载更多`
-      : `已全部加载 ${u.posts.length} 个` +
-        (u.posts.length < u.aweme_count ? `（主页计数 ${u.aweme_count}，差的一般是不公开或已删除的作品）` : "");
-  } else if (u.has_more && u.posts.length < u.aweme_count) {
-    note.append(`未登录只能看到最新 ${u.posts.length} 个（共 ${u.aweme_count} 个）· `);
+  $("more").classList.toggle("show", u.source === "pc" && lst.has_more);
+  const empty = $("empty");
+  empty.style.display = lst.loaded && !n && !lst.has_more ? "" : "none";
+  empty.textContent = `${t.label}列表是空的`;
+  if (!lst.loaded) {
+    note.textContent = lst.loading ? "加载中…" : "";
+  } else if (u.source === "pc") {
+    const total = t.count;
+    note.textContent = lst.has_more
+      ? `已加载 ${n}${total ? " / " + total : ""}，往下滚动加载更多`
+      : `已全部加载 ${n} 个` +
+        (total && n < total ? `（主页计数 ${total}，差的一般是不公开或已删除的作品）` : "");
+  } else if (lst.has_more && n < u.aweme_count) {
+    note.append(`未登录只能看到最新 ${n} 个（共 ${u.aweme_count} 个）· `);
     const b = document.createElement("button");
     b.className = "link";
     b.textContent = loggedIn ? "重新抓取以加载全部" : "登录后加载全部";
@@ -605,43 +686,65 @@ function renderWallNote() {
   }
 }
 
-let loadingMore = false;
 async function loadMore() {
-  if (!user || user.source !== "pc" || !user.has_more || loadingMore) return;
-  loadingMore = true;
+  if (!user || user.source !== "pc") return;
+  const u = user, key = u.tab, lst = curList();
+  if (!lst.has_more || lst.loading) return;
+  lst.loading = true;
   const btn = $("moreBtn");
   btn.innerHTML = `<span class="spin"></span>加载中…`;
-  const u = user;
-  try {
-    const data = await api("/api/more", { user: u.token });
-    if (user !== u) return;            // 期间换了别的主页
-    data.posts.forEach((p, k) => {
-      u.posts.push(p);
-      $("wall").append(makeTile(p, data.start + k));
-    });
-    u.has_more = data.has_more;
-    if (!data.posts.length && data.has_more) setStatus("这次没加载到新作品，可以再点一次「加载更多」");
-    else if (user === u && $("userView").classList.contains("show")) setStatus(`已列出 ${u.posts.length} 个作品，点开作品挑图`);
-  } catch (e) {
-    setStatus("加载更多失败：" + e.message, "err");
-  } finally {
-    loadingMore = false;
-    btn.textContent = "加载更多";
-    if (user === u) renderWallNote();
+  if (!lst.loaded) {
+    setStatus(`正在加载${tabInfo(key).label}…`, "loading");
+    renderWallNote();
   }
+  let added = 0;
+  try {
+    const data = await api("/api/more", { user: u.token, tab: key });
+    data.posts.forEach((p) => lst.posts.push(p));
+    added = data.posts.length;
+    lst.loaded = true;
+    lst.has_more = data.has_more;
+    if (user === u && u.tab === key) {          // 期间没换主页/标签才画上去
+      data.posts.forEach((p, k) => $("wall").append(makeTile(p, data.start + k, key)));
+      if (!added && data.has_more) setStatus("这次没加载到新作品，可以再点一次「加载更多」");
+      else if ($("userView").classList.contains("show")) setStatus(listedMsg());
+    }
+  } catch (e) {
+    const t = tabInfo(key);
+    if (/没有公开/.test(e.message)) {           // 加载时才发现没公开
+      t.state = "private";
+      t.hint = e.message;
+      lst.has_more = false;
+    }
+    if (user === u) setStatus(`加载${t.label}失败：` + e.message, "err");
+  } finally {
+    lst.loading = false;
+    btn.textContent = "加载更多";
+    if (user === u) {
+      renderTabs();
+      if (u.tab === key) renderWallNote();
+    }
+  }
+  // 一页没铺满屏幕时, 「加载更多」还在视野里, 不会再触发滚动加载: 接着加载
+  if (added && user === u && u.tab === key && lst.has_more && moreInView()) loadMore();
+}
+function moreInView() {
+  const r = $("more").getBoundingClientRect();
+  return $("userView").classList.contains("show") && r.height > 0 && r.top < innerHeight + 600;
 }
 // 滚到作品墙底部附近自动加载
 new IntersectionObserver((es) => {
   if (es.some((e) => e.isIntersecting) && $("userView").classList.contains("show")) loadMore();
 }, { rootMargin: "600px" }).observe($("more"));
 
-async function openFromUser(i, tile) {
+async function openFromUser(i, tile, tab) {
   if (busy) return;
   busy = true;
   tile.classList.add("loading");
   setStatus("正在打开作品…", "loading");
   try {
-    const data = await api("/api/open", { user: user.token, index: i, dir: getDir() });
+    const data = await api("/api/open", { user: user.token, index: i, dir: getDir(), tab });
+    user.scrollY = window.scrollY;           // 返回时回到原来的位置
     openPostData(data, true);
     setStatus(postHint(data));
   } catch (e) {
@@ -674,7 +777,8 @@ function backToUser() {
   current = null;
   paintDir();
   show("user");
-  setStatus(`已列出 ${user.posts.length} 个作品，点开作品挑图`);
+  window.scrollTo({ top: user.scrollY || 0 });
+  setStatus(listedMsg());
 }
 
 const ICON_DL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>`;
