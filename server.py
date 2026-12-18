@@ -5,7 +5,7 @@
 - 用户主页链接: 显示 TA 的作品墙 (封面 + 标题), 点进某个作品再挑
   未登录只能看到最新 15 个; 在页面上点「登录抖音」扫码后可以滚动加载全部
 
-    start.sh / start.bat                  # 一键启动, 然后打开 http://127.0.0.1:8765
+    start.sh / start.bat                  # 一键启动, 然后打开 http://127.0.0.1:8765 (被占用就往后顺延)
     python server.py --port 9000          # python 指 .venv 里的
 """
 
@@ -681,17 +681,34 @@ def reveal_path(path, select: bool = False) -> None:
         pass
 
 
+class Server(ThreadingHTTPServer):
+    # Windows 上 SO_REUSEADDR 的意思是"可以抢别人正在用的端口": 开两个本程序会绑到
+    # 同一个端口上互相抢请求. 关掉它, 端口被占时才会老实报错, 好换下一个
+    allow_reuse_address = os.name != "nt"
+
+
+def bind_server(port: int, tries: int = 20) -> Server:
+    """从 port 开始找一个能绑的端口. 端口可能被别的程序占着 (WinError 10048),
+    或被独占绑定 / 被 Hyper-V、WSL 保留 (WinError 10013), 都往后顺延"""
+    for p in range(port, port + tries):
+        try:
+            return Server(("127.0.0.1", p), Handler)
+        except OSError as e:
+            print(f"端口 {p} 用不了 ({e.strerror or e}), 换下一个")
+    return Server(("127.0.0.1", 0), Handler)  # 实在不行让系统随便给一个
+
+
 def main():
     global WORKER
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8765, help="起始端口, 被占用时自动往后找")
     ap.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
     args = ap.parse_args()
     dl.fix_console()
 
+    srv = bind_server(args.port)
     WORKER = BrowserWorker()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    url = f"http://127.0.0.1:{args.port}"
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
     print(f"抖音图片抓取: {url}  (Ctrl+C 退出)")
     if not args.no_open:
         threading.Timer(0.5, webbrowser.open, [url]).start()
