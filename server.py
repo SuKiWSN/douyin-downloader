@@ -443,13 +443,18 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "douyin-dl"
 
     def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            # 浏览器等不及先断开了 (刷新/关了页面): 结果没人要了, 也不用再补发错误
+            # (Windows 上是 WinError 10053 ConnectionAbortedError)
+            self.close_connection = True
 
     def _json(self, code: int, obj):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
@@ -721,8 +726,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             try:
                 shutil.copyfileobj(upstream, self.wfile, 256 * 1024)
-            except (BrokenPipeError, ConnectionResetError):
-                pass                                   # 浏览器拖动进度条时会主动断开
+            except ConnectionError:   # 浏览器拖动进度条时会主动断开 (Windows 上是 ConnectionAbortedError)
+                self.close_connection = True
         finally:
             upstream.close()
 
@@ -780,6 +785,12 @@ class Server(ThreadingHTTPServer):
     # Windows 上 SO_REUSEADDR 的意思是"可以抢别人正在用的端口": 开两个本程序会绑到
     # 同一个端口上互相抢请求. 关掉它, 端口被占时才会老实报错, 好换下一个
     allow_reuse_address = os.name != "nt"
+
+    def handle_error(self, request, client_address):
+        # 浏览器中途断开不算出错, 别打印一大段 traceback; 其他异常照常打印
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)
 
 
 def bind_server(host: str, port: int, tries: int = 20) -> Server:
