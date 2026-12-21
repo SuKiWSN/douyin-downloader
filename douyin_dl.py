@@ -169,16 +169,33 @@ def build_post(aweme: dict, referer: str) -> Post:
 
     post = Post(aweme_id, title, "视频", referer, author=author)
     video = aweme.get("video") or {}
-    for key in ("origin_cover", "cover", "dynamic_cover"):
-        node = video.get(key)
-        urls = url_list(node)
-        if urls:
-            post.items.append(Item("封面", urls, node.get("width") or 0, node.get("height") or 0))
-            break
+    curls, cw, ch = video_cover(video)
+    if curls:
+        post.items.append(Item("封面", curls, cw, ch))
     vurls, vw, vh = video_urls(video)
     if vurls:
         post.items.append(Item("视频", vurls, vw, vh, "video"))
     return post
+
+
+def video_cover(video: dict) -> tuple[list[str], int, int]:
+    """作者选的封面 (作品墙上看到的那张)。返回 (地址, 宽, 高)。
+
+    - cover_original_scale: 完整的封面
+    - cover: 同一张封面, 但有时被抖音裁成了横图; 分享页只有这个
+    - origin_cover: 不是"原图", 是视频里的一帧画面, 前两个都没有时才用
+    - dynamic_cover: 一般是动图; 图片编号 (uri) 和封面相同时是这张封面的原图, 更清晰"""
+    for key in ("cover_original_scale", "cover", "origin_cover", "dynamic_cover"):
+        node = video.get(key)
+        urls = url_list(node)
+        if urls:
+            break
+    else:
+        return [], 0, 0
+    full = video.get("dynamic_cover")
+    if node is not full and node.get("uri") and url_list(full) and full.get("uri") == node["uri"]:
+        urls = url_list(full) + urls
+    return urls, node.get("width") or 0, node.get("height") or 0
 
 
 def video_urls(video: dict) -> tuple[list[str], int, int]:
